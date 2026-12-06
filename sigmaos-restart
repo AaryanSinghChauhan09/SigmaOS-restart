@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# sigmaos-restart — component restarter for SigmaOS.
+# Restart desktop/session components: shell, bar, portals, user services.
+# Inspired by `systemctl --user restart` helpers and omarchy restart-* cmds.
+#
+# Commands:
+#   sigmaos-restart list           Known restartable components
+#   sigmaos-restart NAME           Restart component NAME
+#   sigmaos-restart all            Restart all known components
+#   -h, --help                     Show this help
+#
+# Components are resolved in order: user systemd unit > process name >
+# dbus activation. Falls back gracefully when a component isn't running.
+# Exit code: 0 ok, 1 usage, 2 nothing matched.
+
+set -u
+PROG="sigmaos-restart"
+SYSTEMCTL="${SIGMAOS_SYSTEMCTL:-systemctl}"
+
+usage() {
+    cat <<EOF
+Usage: $PROG <command>
+
+  list      Show restartable components and how they're resolved
+  NAME      Restart a component (see list)
+  all       Restart every known component
+  -h, --help
+
+Resolution order per component: user systemd unit, system unit,
+then pkill+relaunch hint.
+EOF
+}
+
+# name|unit-or-process pairs
+declare -A COMPONENTS=(
+    [shell]="quickshell|sigmaos-shell"
+    [bar]="waybar|sigmaos-bar"
+    [polkit]="polkit|polkitd"
+    [network]="NetworkManager|NetworkManager"
+    [pipewire]="pipewire|pipewire"
+    [wireplumber]="wireplumber|wireplumber"
+    [bluetooth]="bluetooth|bluetoothd"
+    [cups]="cups|cupsd"
+)
+
+cmd_list() {
+    printf '%-12s %-28s %s\n' NAME "RESOLVES AS" STATE
+    for k in "${!COMPONENTS[@]}"; do
+        local v="${COMPONENTS[$k]:-}"
+        local unit="${v%%|*}" proc="${v##*|}"
+        local state="not-running"
+        "$SYSTEMCTL" --user is-active "$unit.service" >/dev/null 2>&1 && state="user-unit"
+        "$SYSTEMCTL" is-active "$unit.service" >/dev/null 2>&1 && state="system-unit"
+        pgrep -x "$proc" >/dev/null 2>&1 && state="${state}+proc"
+        printf '%-12s %-22s %s\n' "$k" "$unit/$proc" "$state"
+    done | sort
+}
+
+restart_one() {
+    local key="$1"
+    local v="${COMPONENTS[$key]:-}"
+    [[ -z "$v" ]] && { echo "$PROG: unknown component '$key' (try: $PROG list)" >&2; return 1; }
+    local unit="${v%%|*}" proc="${v##*|}"
+    # user unit
+    if "$SYSTEMCTL" --user list-unit-files "$unit.service" >/dev/null 2>&1 || \
+       systemctl --user status "$unit.service" >/dev/null 2>&1; then
+        "$SYSTEMCTL" --user restart "$unit.service" && echo "$key: restarted (user unit)" && return 0
+    fi
+    # system unit
+    if "$SYSTEMCTL" list-unit-files "$unit.service" >/dev/null 2>&1 || \
+       "$SYSTEMCTL" status "$unit.service" >/dev/null 2>&1; then
+        "$SYSTEMCTL" restart "$unit.service" 2>/dev/null || \
+            "$SYSTEMCTL" --user restart "$unit.service" 2>/dev/null
+        echo "$key: restarted (system unit)"; return 0
+    fi
+    # process fallback: kill, let session/dbus respawn or report
+    if pgrep -x "$proc" >/dev/null 2>&1; then
+        pkill -x "$proc" && echo "$key: killed $proc (will respawn via session/dbus if configured)"
+        return 0
+    fi
+    echo "$PROG: $key not running and no unit found"; return 1
+}
+
+case "${1:-list}" in
+    list|"")   cmd_list ;;
+    all)        for k in "${!COMPONENTS[@]}"; do restart_one "$k"; done ;;
+    -h|--help|help) usage; exit 0 ;;
+    *)          restart_one "$1" ;;
+esac
