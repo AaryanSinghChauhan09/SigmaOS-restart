@@ -1,6 +1,6 @@
 ---
 name: sigmaos-restart-maintenance
-description: Maintain SigmaOS-restart (sigmaos): Component restarter — user/system unit + process fallback for shell/bar/pipewire etc.
+description: "Maintain SigmaOS-restart (sigmaos): Component restarter — user/system unit + process fallback for shell/bar/pipewire etc."
 ---
 
 # SigmaOS-restart Maintenance & Parity Skill
