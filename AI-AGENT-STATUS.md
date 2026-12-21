@@ -8,7 +8,7 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-restart
 - **Description:** Component restarter — user/system unit + process fallback for shell/bar/pipewire etc.
-- **Implementation:** Shell tool(s): sigmaos-restart
+- **Implementation:** shell tool(s): `sigmaos-restart`
 - **Language:** shell · **Maturity:** Stable
 - **Tests:** `tests/` present · **CI workflows:** 1
 - **Last commit:** docs: sync AGENTS.md skills and add missing wiki Home.md (2026-12-20)
