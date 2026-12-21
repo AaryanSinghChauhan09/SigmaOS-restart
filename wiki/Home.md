@@ -4,7 +4,7 @@ Component restarter — user/system unit + process fallback for shell/bar/pipewi
 
 ## Overview
 
-`SigmaOS-restart` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-restart` — Component restarter — user/system unit + process fallback for shell/bar/pipewire etc. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, tested code, and SigmaOS identity only.
 
