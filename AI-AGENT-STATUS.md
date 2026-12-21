@@ -8,11 +8,11 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-restart
 - **Description:** Component restarter — user/system unit + process fallback for shell/bar/pipewire etc.
-- **Implementation:** shell tool(s): `sigmaos-restart`
+- **Implementation:** 2 shell script(s), ~112 LOC + shell tool(s): `sigmaos-restart`
 - **Language:** shell · **Maturity:** Stable
 - **Tests:** `tests/` present · **CI workflows:** 1
 - **Last commit:** docs: fix build/test gates in wiki staging and agent rules (2026-12-21)
-- **Working tree:** clean
+- **Working tree:** 1 uncommitted change(s)
 
 ## Connection status
 
