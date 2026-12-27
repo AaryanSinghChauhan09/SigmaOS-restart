@@ -2,7 +2,7 @@
 
 - **Description:** Component restarter — user/system unit + process fallback for shell/bar/pipewire etc.
 - **Kind:** system_tool
-- **Language:** Shell · **Maturity:** Stable
+- **Language:** shell · **Maturity:** Stable
 - **Implementation:** shell tool(s): `sigmaos-restart`
 - **Tests:** `tests/` present
 - **Provides:** `service_management`
@@ -10,24 +10,28 @@
 ## CLI
 
 ```
-sigmaos-restart list           Known restartable components
-  sigmaos-restart NAME           Restart component NAME
-  sigmaos-restart all            Restart all known components
-  -h, --help                     Show this help
+Usage: $PROG <command> [args]
 
-Components are resolved in order: user systemd unit > process name >
-dbus activation. Falls back gracefully when a component isn't running.
-Exit code: 0 ok, 1 usage, 2 nothing matched.
+  list                Show restartable components and resolution state
+  NAME                Restart component NAME
+  NAME --dry-run      Show the resolution path without acting
+  all                 Restart every known component
+  status NAME         Detailed resolution info for NAME
+  -h, --help          Show this help
+
+Resolution order: user systemd unit, system unit, then process kill.
+System-unit restarts use sudo when the unit requires it.
 ```
 
 ## Test evidence
 
-bash -n clean; live-verified resolution (pipewire/wireplumber user-units, polkit/NM/bluetooth system-units, cups process) + dry-run
+bash -n clean; live-verified unit/process resolution + --dry-run on real systemd
 
 ## Quick start
 
 ```sh
 ./sigmaos-restart --help
+./sigmaos-restart --dry-run   # safe preview where supported
 ```
 
 ## What's next
