@@ -22,7 +22,7 @@ Exit code: 0 ok, 1 usage, 2 nothing matched.
 
 ## Test evidence
 
-bash -n clean; live unit detection verified
+bash -n clean; live-verified resolution (pipewire/wireplumber user-units, polkit/NM/bluetooth system-units, cups process) + dry-run
 
 ## Quick start
 

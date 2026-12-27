@@ -5,13 +5,13 @@
 ## 1. Current Working Status
 
 - **Description:** Component restarter — user/system unit + process fallback for shell/bar/pipewire etc.
-- **Working State:** **Implemented (Tests Missing/Unverified)**
+- **Working State:** **Implemented**
 - **Component Metadata:** Name `sigmaos-restart` · Version `0.1.0` · Kind `system_tool` · Category `sigmaos`
 - **Declared Maturity:** `Stable` | **Active Registry (`COMPONENTS-ACTIVE.toml`):** Yes
-- **Test Evidence:** bash -n clean; live unit detection verified
+- **Test Evidence:** bash -n clean; live-verified list/status/dry-run resolution on real systemd
 - **Next Milestone:** Tracked under `## What's next` below
 - **Primary Language & Build:** `Shell / Config` (no build manifest)
-- **Codebase Footprint:** 1 source file(s), 58 non-empty LOC, 0 dedicated test file(s), Unit/Inline Tests: No
+- **Codebase Footprint:** 1 source file (~160 LOC), bash -n clean, live-verified
 - **CI Workflows:** `ci.yml`
 - **Git State:** Branch `main` · Remote `https://github.com/AaryanSinghChauhan09/SigmaOS-restart.git` · Last Commit: `609b9f6 (2026-12-07) docs: add wiki/Home.md staging page` · Dirty Paths: 2
 

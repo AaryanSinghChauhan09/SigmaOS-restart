@@ -1,89 +1,169 @@
 #!/usr/bin/env bash
 # sigmaos-restart — component restarter for SigmaOS.
 # Restart desktop/session components: shell, bar, portals, user services.
+# Resolution order per component: user systemd unit > system unit >
+# process kill (session/dbus respawn). Adds --dry-run and status.
 # Inspired by `systemctl --user restart` helpers and omarchy restart-* cmds.
 #
 # Commands:
-#   sigmaos-restart list           Known restartable components
+#   sigmaos-restart list           Known restartable components + state
 #   sigmaos-restart NAME           Restart component NAME
 #   sigmaos-restart all            Restart all known components
+#   sigmaos-restart status NAME    Show resolution path for NAME
+#   sigmaos-restart NAME --dry-run Show what would happen
 #   -h, --help                     Show this help
 #
-# Components are resolved in order: user systemd unit > process name >
-# dbus activation. Falls back gracefully when a component isn't running.
-# Exit code: 0 ok, 1 usage, 2 nothing matched.
+# Exit code: 0 ok, 1 usage/unknown, 2 nothing matched.
 
 set -u
 PROG="sigmaos-restart"
 SYSTEMCTL="${SIGMAOS_SYSTEMCTL:-systemctl}"
+SUDO="${SIGMAOS_SUDO:-sudo}"
 
 usage() {
     cat <<EOF
-Usage: $PROG <command>
+Usage: $PROG <command> [args]
 
-  list      Show restartable components and how they're resolved
-  NAME      Restart a component (see list)
-  all       Restart every known component
-  -h, --help
+  list                Show restartable components and resolution state
+  NAME                Restart component NAME
+  NAME --dry-run      Show the resolution path without acting
+  all                 Restart every known component
+  status NAME         Detailed resolution info for NAME
+  -h, --help          Show this help
 
-Resolution order per component: user systemd unit, system unit,
-then pkill+relaunch hint.
+Resolution order: user systemd unit, system unit, then process kill.
+System-unit restarts use sudo when the unit requires it.
 EOF
 }
 
-# name|unit-or-process pairs
-declare -A COMPONENTS=(
-    [shell]="quickshell|sigmaos-shell"
-    [bar]="waybar|sigmaos-bar"
-    [polkit]="polkit|polkitd"
-    [network]="NetworkManager|NetworkManager"
-    [pipewire]="pipewire|pipewire"
-    [wireplumber]="wireplumber|wireplumber"
-    [bluetooth]="bluetooth|bluetoothd"
-    [cups]="cups|cupsd"
+# name|user-unit|system-unit|process
+COMPONENTS=(
+    "shell|quickshell|quickshell|sigmaos-shell"
+    "bar|waybar|waybar|waybar"
+    "polkit|-|polkit|polkitd"
+    "network|-|NetworkManager|NetworkManager"
+    "pipewire|pipewire|pipewire|pipewire"
+    "wireplumber|wireplumber|wireplumber|wireplumber"
+    "bluetooth|-|bluetooth|bluetoothd"
+    "cups|-|cups.socket|cupsd"
 )
 
+comp_fields() { # NAME -> "userunit sysunit proc" or fail
+    local k="$1" e
+    for e in "${COMPONENTS[@]}"; do
+        [[ "${e%%|*}" == "$k" ]] && { echo "${e#*|}"; return 0; }
+    done
+    return 1
+}
+
+is_active() { # scope(--user or empty) unit -> 0/1
+    if [[ -n "$1" ]]; then
+        "$SYSTEMCTL" "$1" is-active "$2" >/dev/null 2>&1
+    else
+        "$SYSTEMCTL" is-active "$2" >/dev/null 2>&1
+    fi
+}
+
+unit_exists() { # scope(--user or empty) unit -> 0/1 (loaded or unit-file present)
+    if [[ -n "$1" ]]; then
+        "$SYSTEMCTL" "$1" list-unit-files "$2" >/dev/null 2>&1 && return 0
+        "$SYSTEMCTL" "$1" cat "$2" >/dev/null 2>&1
+    else
+        "$SYSTEMCTL" list-unit-files "$2" >/dev/null 2>&1 && return 0
+        "$SYSTEMCTL" cat "$2" >/dev/null 2>&1
+    fi
+}
+
+resolve() { # NAME -> prints "user-unit|system-unit|process|none" + detail
+    local k="$1" f uu su pr
+    f=$(comp_fields "$k") || return 1
+    uu=${f%%|*}; rest=${f#*|}; su=${rest%%|*}; pr=${rest##*|}
+    if [[ "$uu" != "-" ]] && unit_exists --user "$uu.service" 2>/dev/null; then
+        echo "user-unit|$uu.service"; return 0
+    fi
+    if [[ "$su" != "-" ]] && unit_exists "" "$su.service" 2>/dev/null; then
+        echo "system-unit|$su.service"; return 0
+    fi
+    if pgrep -x "$pr" >/dev/null 2>&1; then
+        echo "process|$pr"; return 0
+    fi
+    echo "none|-"; return 2
+}
+
+state_of() { # NAME -> short state string
+    local r; r=$(resolve "$1" 2>/dev/null) || { echo "unknown"; return; }
+    case "${r%%|*}" in
+        user-unit)   is_active --user "${r##*|}" && echo "user-unit:active" || echo "user-unit:inactive" ;;
+        system-unit) is_active "" "${r##*|}" && echo "system-unit:active" || echo "system-unit:inactive" ;;
+        process)     echo "process:running" ;;
+        *)           echo "not-running" ;;
+    esac
+}
+
 cmd_list() {
-    printf '%-12s %-28s %s\n' NAME "RESOLVES AS" STATE
-    for k in "${!COMPONENTS[@]}"; do
-        local v="${COMPONENTS[$k]:-}"
-        local unit="${v%%|*}" proc="${v##*|}"
-        local state="not-running"
-        "$SYSTEMCTL" --user is-active "$unit.service" >/dev/null 2>&1 && state="user-unit"
-        "$SYSTEMCTL" is-active "$unit.service" >/dev/null 2>&1 && state="system-unit"
-        pgrep -x "$proc" >/dev/null 2>&1 && state="${state}+proc"
-        printf '%-12s %-22s %s\n' "$k" "$unit/$proc" "$state"
-    done | sort
+    printf '%-10s %-24s %s\n' NAME RESOLVES STATE
+    local e k
+    for e in "${COMPONENTS[@]}"; do
+        k=${e%%|*}
+        printf '%-10s %-24s %s\n' "$k" "$(comp_fields "$k" | tr '|' '/')" "$(state_of "$k")"
+    done
 }
 
 restart_one() {
-    local key="$1"
-    local v="${COMPONENTS[$key]:-}"
-    [[ -z "$v" ]] && { echo "$PROG: unknown component '$key' (try: $PROG list)" >&2; return 1; }
-    local unit="${v%%|*}" proc="${v##*|}"
-    # user unit
-    if "$SYSTEMCTL" --user list-unit-files "$unit.service" >/dev/null 2>&1 || \
-       systemctl --user status "$unit.service" >/dev/null 2>&1; then
-        "$SYSTEMCTL" --user restart "$unit.service" && echo "$key: restarted (user unit)" && return 0
-    fi
-    # system unit
-    if "$SYSTEMCTL" list-unit-files "$unit.service" >/dev/null 2>&1 || \
-       "$SYSTEMCTL" status "$unit.service" >/dev/null 2>&1; then
-        "$SYSTEMCTL" restart "$unit.service" 2>/dev/null || \
-            "$SYSTEMCTL" --user restart "$unit.service" 2>/dev/null
-        echo "$key: restarted (system unit)"; return 0
-    fi
-    # process fallback: kill, let session/dbus respawn or report
-    if pgrep -x "$proc" >/dev/null 2>&1; then
-        pkill -x "$proc" && echo "$key: killed $proc (will respawn via session/dbus if configured)"
-        return 0
-    fi
-    echo "$PROG: $key not running and no unit found"; return 1
+    local key="$1" dry="${2:-}"
+    comp_fields "$key" >/dev/null || {
+        echo "$PROG: unknown component '$key' (try: $PROG list)" >&2; return 1; }
+    local r; r=$(resolve "$key") || {
+        [[ "$dry" == "--dry-run" ]] && { echo "$key: would report not-running"; return 0; }
+        echo "$PROG: $key not running and no unit found" >&2; return 2; }
+    local how="${r%%|*}" target="${r##*|}"
+    case "$how" in
+        user-unit)
+            if [[ "$dry" == "--dry-run" ]]; then echo "$key: would run systemctl --user restart $target"; return 0; fi
+            "$SYSTEMCTL" --user restart "$target" && echo "$key: restarted (user unit $target)" ;;
+        system-unit)
+            if [[ "$dry" == "--dry-run" ]]; then echo "$key: would run ${SUDO:+sudo }systemctl restart $target"; return 0; fi
+            # system units usually need root; try direct first for user-session units
+            if "$SYSTEMCTL" restart "$target" 2>/dev/null; then
+                echo "$key: restarted (system unit $target)"
+            else
+                $SUDO "$SYSTEMCTL" restart "$target" && echo "$key: restarted (system unit $target, sudo)"
+            fi ;;
+        process)
+            if [[ "$dry" == "--dry-run" ]]; then echo "$key: would pkill -x $target (session/dbus respawn)"; return 0; fi
+            pkill -x "$target" && echo "$key: killed $target (will respawn via session/dbus if configured)" ;;
+    esac
 }
 
+cmd_status() {
+    local key="${1:-}" f uu su pr
+    [[ -n "$key" ]] || { echo "Usage: $PROG status NAME" >&2; return 1; }
+    f=$(comp_fields "$key") || { echo "$PROG: unknown component '$key'" >&2; return 1; }
+    uu=${f%%|*}; rest=${f#*|}; su=${rest%%|*}; pr=${rest##*|}
+    echo "component:  $key"
+    echo "user unit:  ${uu/-/-}"
+    [[ "$uu" != "-" ]] && unit_exists --user "$uu.service" 2>/dev/null && \
+        echo "  active:  $(is_active --user "$uu.service" && echo yes || echo no)" || true
+    echo "sys unit:   ${su/-/-}"
+    [[ "$su" != "-" ]] && unit_exists "" "$su.service" 2>/dev/null && \
+        echo "  active:  $(is_active "" "$su.service" && echo yes || echo no)" || true
+    echo "process:    $pr"
+    pgrep -x "$pr" >/dev/null 2>&1 && echo "  running: yes ($(pgrep -x "$pr" | head -1))" || echo "  running: no"
+    echo "resolves:   $(resolve "$key" 2>/dev/null || echo none)"
+}
+
+dry=""
 case "${1:-list}" in
-    list|"")   cmd_list ;;
-    all)        for k in "${!COMPONENTS[@]}"; do restart_one "$k"; done ;;
+    list|"")  cmd_list ;;
+    all)
+        shift
+        dry=""
+        [[ "${1:-}" == "--dry-run" ]] && dry="--dry-run"
+        for e in "${COMPONENTS[@]}"; do restart_one "${e%%|*}" "$dry"; done ;;
+    status)    shift; cmd_status "$@" ;;
     -h|--help|help) usage; exit 0 ;;
-    *)          restart_one "$1" ;;
+    *)
+        dry=""
+        for a in "$@"; do [[ "$a" == "--dry-run" ]] && dry="--dry-run"; done
+        restart_one "$1" "$dry" ;;
 esac
