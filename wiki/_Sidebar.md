@@ -1,6 +1,7 @@
 ## SigmaOS-restart
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-restart — Development Plan
 - [restart_Wiki](restart_Wiki.md) — SigmaOS-restart Component Wiki
 
 ## Fleet
